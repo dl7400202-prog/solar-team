@@ -1,6 +1,6 @@
 /* Only explicitly downloaded field instructions are persisted. Never auth, HR or GPS. */
-export const FIELD_BUILD='north-panels-20261111';
-const DB_NAME='solar-team-field',STORE='packages',KEY='park';
+export const FIELD_BUILD='private-field-20261222';
+const DB_NAME='solar-team-field',STORE='packages',KEY='verified-park';
 const pick=(value,keys)=>Object.fromEntries(keys.filter(k=>value?.[k]!==undefined).map(k=>[k,structuredClone(value[k])]));
 const plansKeys=['id','field','notes','slope','source','status','dampers','pallets','rowType','revision','rowNumber','panelCount','damperCount','panelGroups','panelTypeId','panelsKnown','dampersKnown','motorAfterPanel','lowerBearingSide'];
 const rowKeys=['rowNumber','field','pilePlanRow','panelCount','north','south','drive','motor','posts','groups'];
@@ -49,7 +49,7 @@ export function createFieldStore(indexedDB=globalThis.indexedDB){
   let opening;
   function open(){if(!indexedDB)return Promise.reject(Error('This browser cannot save an offline park.'));return opening||=(new Promise((resolve,reject)=>{const request=indexedDB.open(DB_NAME,1);request.onupgradeneeded=()=>request.result.createObjectStore(STORE,{keyPath:'key'});request.onerror=()=>{opening=null;reject(request.error)};request.onblocked=()=>{opening=null;reject(Error('Close other Solar Team tabs and try again.'))};request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();opening=null};resolve(db)}}));}
   async function transaction(mode,action){const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,mode);let result;const request=action(tx.objectStore(STORE));request.onsuccess=()=>{result=request.result};tx.oncomplete=()=>resolve(result??null);tx.onerror=tx.onabort=()=>reject(tx.error||request.error||Error('Offline storage failed.'));});}
-  return {get:()=>transaction('readonly',s=>s.get(KEY)),put:value=>transaction('readwrite',s=>s.put(value)),remove:()=>transaction('readwrite',s=>s.delete(KEY))};
+  return {get:()=>transaction('readonly',s=>s.get(KEY)),put:value=>transaction('readwrite',s=>s.put(value)),remove:()=>transaction('readwrite',s=>{s.delete('park');return s.delete(KEY)})};
 }
 export async function fieldShellStatus({navigator=globalThis.navigator,MessageChannel=globalThis.MessageChannel}={}){
   if(!navigator?.serviceWorker||!MessageChannel)return false;
@@ -68,9 +68,9 @@ export function createOfflineField({store=createFieldStore(),prepareShell=prepar
   const state=()=>({available,saved:saved&&{version:saved.version,savedAt:saved.savedAt,bytes:saved.bytes,rows:saved.data.rowPlans.length},busy,error});
   const notify=()=>onChange(state());
   async function read(){try{const value=await store.get();available=await validFieldPackage(value)&&await checkShell();saved=available?value:null;return saved&&structuredClone(saved);}catch{available=false;saved=null;return null;}}
-  async function save(db,version){
+  async function save(db,version,owner){
     if(busy)throw Error('A download is already running.');const token=++epoch;busy=true;error='';notify();
-    try{const image=db.siteMap?.offlineImagery?await getImagery(db.siteMap.offlineImagery):null,next=await buildFieldPackage(db,version,Date.now(),image);await prepareShell();if(token!==epoch)throw Error('Download cancelled.');await store.put(next);saved=next;available=true;try{void globalThis.navigator?.storage?.persist?.().catch(()=>{});}catch{}return structuredClone(next);}
+    try{const image=db.siteMap?.offlineImagery?await getImagery(db.siteMap.offlineImagery):null,next=await buildFieldPackage(db,version,Date.now(),image);await prepareShell();if(token!==epoch)throw Error('Download cancelled.');if(owner)next.owner=owner;await store.put(next);saved=next;available=true;try{void globalThis.navigator?.storage?.persist?.().catch(()=>{});}catch{}return structuredClone(next);}
     catch(e){error=e?.name==='QuotaExceededError'?'Not enough storage. Free space and try again. Your previous download is kept.':e.message||'Download failed. Your previous download is kept.';throw e;}
     finally{busy=false;notify();}
   }
